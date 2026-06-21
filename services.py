@@ -219,3 +219,67 @@ def list_rooms() -> List[str]:
             "SELECT DISTINCT room FROM repair_projects ORDER BY room"
         ).fetchall()
         return [r["room"] for r in rows]
+
+
+def recalculate_project(project_id: int) -> Dict[str, Any]:
+    """根据付款明细重新计算单个项目的 actual_cost 和 payment_status。
+
+    返回:
+        {
+            "project_id": int,
+            "project_name": str,
+            "before": {"actual_cost": float, "payment_status": str},
+            "after": {"actual_cost": float, "payment_status": str},
+            "diff": float,
+            "payments_total": float,
+            "payment_count": int,
+        }
+    """
+    project = get_project(project_id)
+    if not project:
+        raise ValueError(f"Project {project_id} not found")
+
+    payments = get_payments(project_id)
+    payments_total = sum(p["amount"] for p in payments)
+    payment_count = len(payments)
+
+    before_actual = project["actual_cost"]
+    before_payment = project["payment_status"]
+
+    if payments_total >= project["budget"] > 0:
+        new_payment_status = "paid"
+    elif payments_total > 0:
+        new_payment_status = "partial"
+    else:
+        new_payment_status = "unpaid"
+
+    update_project(
+        project_id,
+        actual_cost=payments_total,
+        payment_status=new_payment_status,
+    )
+
+    return {
+        "project_id": project_id,
+        "project_name": project["name"],
+        "before": {
+            "actual_cost": before_actual,
+            "payment_status": before_payment,
+        },
+        "after": {
+            "actual_cost": payments_total,
+            "payment_status": new_payment_status,
+        },
+        "diff": payments_total - before_actual,
+        "payments_total": payments_total,
+        "payment_count": payment_count,
+    }
+
+
+def recalculate_all() -> List[Dict[str, Any]]:
+    """重算所有项目的实际支出和付款状态，返回所有项目的差异列表。"""
+    projects = list_projects()
+    results = []
+    for p in projects:
+        results.append(recalculate_project(p["id"]))
+    return results

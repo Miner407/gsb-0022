@@ -1,0 +1,17 @@
+*.db
+*.db-journal
+*.csv
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+*.egg-info/
+dist/
+build/
+.cache/
+.venv/
+venv/
+.env
+test_repair_tracker.db

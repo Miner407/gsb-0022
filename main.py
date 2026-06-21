@@ -165,6 +165,47 @@ def cmd_export(args):
     print(f"已导出 {count} 条记录到 {args.output}")
 
 
+def cmd_recalculate(args):
+    if args.id is not None:
+        p = services.get_project(args.id)
+        if not p:
+            print(f"项目 #{args.id} 不存在。")
+            sys.exit(1)
+        results = [services.recalculate_project(args.id)]
+    else:
+        results = services.recalculate_all()
+
+    changed = [r for r in results if r["diff"] != 0 or r["before"]["payment_status"] != r["after"]["payment_status"]]
+    unchanged = len(results) - len(changed)
+
+    print(f"\n=== 付款记录重算结果（共 {len(results)} 个项目）===\n")
+    print(f"{'ID':>4}  {'项目名称':<20}  {'付款笔数':>8}  {'重算前实际':>12}  {'重算后实际':>12}  {'差额':>10}  {'付款状态变更':<20}")
+    print("-" * 108)
+    total_diff = 0.0
+    for r in results:
+        diff_str = f"{CURRENCY}{r['diff']:>+10.2f}"
+        status_change = f"{r['before']['payment_status']} -> {r['after']['payment_status']}" \
+            if r['before']['payment_status'] != r['after']['payment_status'] else "-"
+        print(
+            f"{r['project_id']:>4}  "
+            f"{r['project_name']:<20}  "
+            f"{r['payment_count']:>8}  "
+            f"{CURRENCY}{r['before']['actual_cost']:>10.2f}  "
+            f"{CURRENCY}{r['after']['actual_cost']:>10.2f}  "
+            f"{diff_str}  "
+            f"{status_change:<20}"
+        )
+        total_diff += r["diff"]
+    print("-" * 108)
+    print(f"{'合计':>4}  {'':<20}  {'':>8}  {'':>12}  {'':>12}  {CURRENCY}{total_diff:>+10.2f}")
+    print()
+    if changed:
+        print(f"⚠️  发现 {len(changed)} 个项目存在数据不一致，已自动修正。")
+    else:
+        print(f"✅ 所有项目数据一致，无需修正（{unchanged} 个项目）。")
+    print()
+
+
 def cmd_rooms(args):
     rooms = services.list_rooms()
     if not rooms:
@@ -260,6 +301,10 @@ def build_parser():
 
     p_rooms = sub.add_parser("rooms", help="列出所有房间")
     p_rooms.set_defaults(func=cmd_rooms)
+
+    p_recalc = sub.add_parser("recalculate", help="根据付款明细重算实际支出和付款状态")
+    p_recalc.add_argument("--id", type=int, default=None, help="指定项目 ID（不指定则重算全部）")
+    p_recalc.set_defaults(func=cmd_recalculate)
 
     return parser
 

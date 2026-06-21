@@ -362,6 +362,105 @@ def t_payment_records():
     assert total == 1200
 
 
+@test("单个项目重算实际支出")
+def t_recalculate_single():
+    import services
+    pid = services.create_project(name="重算测试1", room="游戏室", budget=1000, actual_cost=9999)
+    services.add_payment(pid, 300, "首付款")
+    services.add_payment(pid, 500, "二期款")
+    result = services.recalculate_project(pid)
+    assert result["before"]["actual_cost"] == 9999 + 800
+    assert result["after"]["actual_cost"] == 800
+    assert result["after"]["payment_status"] == "partial"
+    assert result["diff"] == 800 - (9999 + 800)
+    p = services.get_project(pid)
+    assert p["actual_cost"] == 800
+
+
+@test("重算全部项目")
+def t_recalculate_all():
+    import services
+    pid1 = services.create_project(name="批量重算1", room="娱乐室", budget=500, actual_cost=0)
+    pid2 = services.create_project(name="批量重算2", room="娱乐室", budget=500, actual_cost=0)
+    services.add_payment(pid1, 250, "首付")
+    services.add_payment(pid2, 500, "全款")
+    results = services.recalculate_all()
+    ids = [r["project_id"] for r in results]
+    assert pid1 in ids and pid2 in ids
+    r1 = next(r for r in results if r["project_id"] == pid1)
+    r2 = next(r for r in results if r["project_id"] == pid2)
+    assert r1["after"]["actual_cost"] == 250
+    assert r1["after"]["payment_status"] == "partial"
+    assert r2["after"]["actual_cost"] == 500
+    assert r2["after"]["payment_status"] == "paid"
+
+
+@test("示例数据初始化 - 项目详情实际支出与付款明细合计一致")
+def t_sample_data_payments_consistency():
+    import init_sample_data
+    init_sample_data.init_sample_data(clear_existing=True)
+    import services
+    projects = services.list_projects()
+    assert len(projects) == 7, f"期望 7 个项目，实际 {len(projects)}"
+    for p in projects:
+        pays = services.get_payments(p["id"])
+        pays_total = sum(x["amount"] for x in pays)
+        assert abs(p["actual_cost"] - pays_total) < 1e-6, \
+            f"项目 #{p['id']} {p['name']}: actual_cost={p['actual_cost']} != 付款合计={pays_total}"
+
+
+@test("示例数据初始化 - 超预算报告排序正确（按超出金额降序）")
+def t_sample_data_over_budget_sorting():
+    import services
+    report = services.over_budget_report()
+    assert len(report) >= 2, f"期望至少 2 个超预算项目，实际 {len(report)}"
+    over_amounts = [p["actual_cost"] - p["budget"] for p in report]
+    assert over_amounts == sorted(over_amounts, reverse=True), \
+        f"超预算报告未按超出金额降序排列: {over_amounts}"
+
+
+@test("示例数据初始化 - 月度汇总总额与项目实际支出合计一致")
+def t_sample_data_monthly_summary_total():
+    from datetime import datetime
+    import services
+    year = datetime.now().year
+    summary = services.monthly_summary(year)
+    summary_total = sum(s["total_actual"] or 0 for s in summary)
+    projects = services.list_projects()
+    projects_total = sum(p["actual_cost"] for p in projects)
+    assert abs(summary_total - projects_total) < 1e-6, \
+        f"月度汇总总额 {summary_total} != 项目实际支出合计 {projects_total}"
+
+
+@test("示例数据初始化 - 超预算报告中的实际支出与项目详情一致")
+def t_sample_data_report_matches_project():
+    import services
+    report = services.over_budget_report()
+    for rp in report:
+        p = services.get_project(rp["id"])
+        assert abs(rp["actual_cost"] - p["actual_cost"]) < 1e-6, \
+            f"超预算报告 #{rp['id']} 实际支出 {rp['actual_cost']} != 项目详情 {p['actual_cost']}"
+        assert abs(rp["budget"] - p["budget"]) < 1e-6
+        assert rp["name"] == p["name"]
+
+
+@test("示例数据初始化 - 有付款记录的项目 payment_status 正确")
+def t_sample_data_payment_status():
+    import services
+    projects = services.list_projects()
+    for p in projects:
+        pays = services.get_payments(p["id"])
+        pays_total = sum(x["amount"] for x in pays)
+        if pays_total == 0:
+            expected = "unpaid"
+        elif p["budget"] > 0 and pays_total >= p["budget"]:
+            expected = "paid"
+        else:
+            expected = "partial"
+        assert p["payment_status"] == expected, \
+            f"项目 #{p['id']} {p['name']}: 付款状态 {p['payment_status']} != 期望 {expected} (付款合计 {pays_total}, 预算 {p['budget']})"
+
+
 def main():
     global PASS, FAIL
     print("=" * 60)
@@ -399,6 +498,13 @@ def main():
         t_invalid_status,
         t_export_csv,
         t_payment_records,
+        t_recalculate_single,
+        t_recalculate_all,
+        t_sample_data_payments_consistency,
+        t_sample_data_over_budget_sorting,
+        t_sample_data_monthly_summary_total,
+        t_sample_data_report_matches_project,
+        t_sample_data_payment_status,
     ]
     for t_fn in tests:
         t_fn()
